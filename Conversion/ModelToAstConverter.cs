@@ -175,8 +175,13 @@ public sealed class ModelToAstConverter
     /// by the structured statements. Uses decoded instructions when present,
     /// otherwise decodes <see cref="MethodRecord.RawInstructionData"/>.
     /// </summary>
+    private ObjektRT.Core.Model.MethodRecord? _currentMethod;
+
     private List<Statement> ReconstructBody(MethodRecord m)
     {
+        _currentMethod = m;
+        try
+        {
         var instructions = m.Instructions.Count > 0
             ? m.Instructions
             : ORBTReader.DecodeRawBytecode(m.RawInstructionData, _mod.StringPool);
@@ -187,6 +192,11 @@ public sealed class ModelToAstConverter
 
         statements.AddRange(ReconstructRange(instructions, 0, instructions.Count));
         return statements;
+        }
+        finally
+        {
+            _currentMethod = null;
+        }
     }
 
     // ── Flat → structured reconstruction ──────────────────────────────
@@ -368,7 +378,7 @@ public sealed class ModelToAstConverter
             return new NewObjInstruction(new TypeRef(_mod.Resolve(ns.StringIndex)), null, new List<TypeRef>());
         }
 
-        return new SimpleInstruction(ToAst(instruction.Opcode), OperandToText(instruction.Operand));
+        return new SimpleInstruction(ToAst(instruction.Opcode), OperandToText(instruction.Operand, instruction.Opcode));
     }
 
     /// <summary>True for the two constructor spellings used across the toolchain (.ctor / .constructor).</summary>
@@ -731,7 +741,7 @@ public sealed class ModelToAstConverter
         throw new NotSupportedException($"wire opcode {op} has no AST representation");
     }
 
-    private string? OperandToText(Operand operand) => operand switch
+    private string? OperandToText(Operand operand, Opcode opcode = Opcode.Nop) => operand switch
     {
         OperandNone => null,
         OperandI4 i4 => i4.Value.ToString(CultureInfo.InvariantCulture),
@@ -739,7 +749,7 @@ public sealed class ModelToAstConverter
         OperandR4 r4 => r4.Value.ToString("R", CultureInfo.InvariantCulture),
         OperandR8 r8 => r8.Value.ToString("R", CultureInfo.InvariantCulture),
         OperandString s => $"\"{_mod.Resolve(s.StringIndex).Replace("\\", "\\\\").Replace("\"", "\\\"")}\"",
-        OperandIndex ix => ix.Index.ToString(CultureInfo.InvariantCulture),
+        OperandIndex ix => ResolveIndexOperand(ix, opcode),
         OperandFieldRef f => _mod.Resolve(f.StringIndex),
         OperandMethodRef m => _mod.Resolve(m.StringIndex),
         OperandTypeRef t => _mod.Resolve(t.StringIndex),
@@ -750,6 +760,24 @@ public sealed class ModelToAstConverter
             throw new NotSupportedException("try/catch operands cannot be represented in the AST"),
         _ => null,
     };
+
+    private string ResolveIndexOperand(OperandIndex ix, Opcode opcode)
+    {
+        // Arg/local operands are stored as string-pool indices when emitted by
+        // the text IR parser (name-based references). Resolve them back to the
+        // name so a compiled module re-serialized to text keeps `stloc name`
+        // instead of leaking the raw string-pool index.
+        if (opcode is Opcode.Ldarg or Opcode.Starg or Opcode.Ldloc or Opcode.Stloc
+            && _currentMethod != null
+            && ix.Index < _mod.StringPool.Count)
+        {
+            string name = _mod.Resolve(ix.Index);
+            bool isParam = _currentMethod.Params.Any(p => _mod.Resolve(p.NameIndex) == name);
+            bool isLocal = _currentMethod.Locals.Any(l => _mod.Resolve(l.NameIndex) == name);
+            if (isParam || isLocal) return name;
+        }
+        return ix.Index.ToString(CultureInfo.InvariantCulture);
+    }
 
     private string S(ushort index) => _mod.Resolve(index);
 

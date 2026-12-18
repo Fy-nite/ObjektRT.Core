@@ -57,7 +57,7 @@ public record MethodRecord
 /// Maps a bytecode offset within a method to a location in the original
 /// Contract source, captured from `// #line N:C "source"` comments.
 /// </summary>
-public record SourceMapEntry(uint Offset, int Line, int Column, string? Text);
+public record SourceMapEntry(uint Offset, int Line, int Column, string? Text, string? File = null);
 
 public record TypeRecord
 {

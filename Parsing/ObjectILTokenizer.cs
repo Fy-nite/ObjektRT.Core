@@ -48,6 +48,8 @@ public class ObjectILTokenizer
     public int SourceColumn { get; private set; } = 1;
     /// <summary>Original source text carried by the most recent `// #line` comment.</summary>
     public string? SourceText { get; private set; }
+    /// <summary>Original source file path from the most recent `// #line ... file "..."` comment.</summary>
+    public string? SourceFile { get; private set; }
 
     private static readonly HashSet<string> Keywords = new()
     {
@@ -128,14 +130,15 @@ public class ObjectILTokenizer
     }
 
     /// <summary>
-    /// Parses a `// #line N` or `// #line N:C "source text"` directive and
-    /// updates <see cref="SourceLine"/>/<see cref="SourceColumn"/>/
-    /// <see cref="SourceText"/> so the parser can map bytecode offsets back to
-    /// the original Contract source for error reporting.
+    /// Parses a `// #line N` or `// #line N:C "source text"` directive (optionally
+    /// prefixed with `file "path"` before the source text) and updates
+    /// <see cref="SourceLine"/>/<see cref="SourceColumn"/>/<see cref="SourceText"/>/
+    /// <see cref="SourceFile"/> so the parser can map bytecode offsets back to the
+    /// original source file for error reporting and debugging.
     /// </summary>
     private void ParseLineDirective(string comment)
     {
-        // "#line 12" or "#line 12:5" or "#line 12:5 \"source\""
+        // "#line 12" or "#line 12:5" or "#line 12:5 file \"path\" \"source\""
         var rest = comment["#line".Length..].Trim();
         int lineEnd = 0;
         while (lineEnd < rest.Length && char.IsDigit(rest[lineEnd])) lineEnd++;
@@ -154,14 +157,46 @@ public class ObjectILTokenizer
             lineEnd = colEnd;
         }
 
-        // Optional "source text"
         SourceText = null;
-        int textStart = rest.IndexOf('"', lineEnd);
+        SourceFile = null;
+        int cursor = lineEnd;
+
+        // Optional `file "path"` before the source text.
+        int probe = cursor;
+        while (probe < rest.Length && char.IsWhiteSpace(rest[probe])) probe++;
+        if (probe + 4 <= rest.Length
+            && rest.AsSpan(probe, 4).SequenceEqual("file")
+            && (probe + 4 == rest.Length || char.IsWhiteSpace(rest[probe + 4])))
+        {
+            int q1 = rest.IndexOf('"', probe + 4);
+            if (q1 >= 0)
+            {
+                int q2 = rest.IndexOf('"', q1 + 1);
+                if (q2 > q1)
+                {
+                    SourceFile = rest[(q1 + 1)..q2];
+                    cursor = q2 + 1;
+                }
+            }
+        }
+
+        // Optional "source text". Use the last quote on the line so the source
+        // line itself may contain quotes (e.g. Println("hi")).
+        int textStart = rest.IndexOf('"', cursor);
         if (textStart >= 0 && textStart + 1 < rest.Length)
         {
-            int textEnd = rest.IndexOf('"', textStart + 1);
-            if (textEnd > textStart)
-                SourceText = rest[(textStart + 1)..textEnd];
+            if (SourceFile != null)
+            {
+                int textEnd = rest.LastIndexOf('"');
+                if (textEnd > textStart)
+                    SourceText = rest[(textStart + 1)..textEnd];
+            }
+            else
+            {
+                int textEnd = rest.IndexOf('"', textStart + 1);
+                if (textEnd > textStart)
+                    SourceText = rest[(textStart + 1)..textEnd];
+            }
         }
     }
 

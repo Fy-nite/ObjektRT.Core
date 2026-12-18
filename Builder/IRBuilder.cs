@@ -388,9 +388,9 @@ public sealed class InstructionBuilder
 
     internal SourceLocation? _currentLocation;
 
-    public InstructionBuilder SetLocation(int line, int column, string? sourceLine = null)
+    public InstructionBuilder SetLocation(int line, int column, string? sourceLine = null, string? sourceFile = null)
     {
-        _currentLocation = new SourceLocation(line, column, sourceLine);
+        _currentLocation = new SourceLocation(line, column, sourceLine, sourceFile);
         return this;
     }
 

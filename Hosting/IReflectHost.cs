@@ -80,6 +80,12 @@ public interface IReflectHost
     /// <summary>Attributes applied to a method, as "Name(arg, ...)" strings.</summary>
     string[] MethodAttributes(string typeName, string methodName);
 
+    /// <summary>Attributes applied to a field, as "Name(arg, ...)" strings.</summary>
+    string[] FieldAttributes(string typeName, string fieldName) => Array.Empty<string>();
+
+    /// <summary>Attributes applied to a method parameter (IR parameter index), as "Name(arg, ...)" strings.</summary>
+    string[] ParameterAttributes(string typeName, string methodName, int parameterIndex) => Array.Empty<string>();
+
     /// <summary>The method's declared return type name ("int32", "string", "void", ...), or "" when unknown.</summary>
     string MethodReturn(string typeName, string methodName);
 

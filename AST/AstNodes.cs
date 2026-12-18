@@ -3,7 +3,7 @@ using System.Linq;
 
 namespace ObjektRT.Core.AST;
 
-public sealed record SourceLocation(int Line, int Column, string? SourceLine = null);
+public sealed record SourceLocation(int Line, int Column, string? SourceLine = null, string? SourceFile = null);
 
 public abstract record AstNode
 {

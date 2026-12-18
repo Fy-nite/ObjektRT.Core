@@ -415,7 +415,7 @@ public class ObjectILParser
             if (last.Line == line && last.Column == col)
                 return;
         }
-        method.LineMappings.Add(new SourceMapEntry((uint)code.Count, line, col, _tokenizer.SourceText));
+        method.LineMappings.Add(new SourceMapEntry((uint)code.Count, line, col, _tokenizer.SourceText, _tokenizer.SourceFile));
     }
 
     private void ParseMethod(ORBTModule mod, TypeRecord type)
@@ -809,6 +809,7 @@ public class ObjectILParser
         var savedLabels = new Dictionary<int, LabelSlot>(_labels);
         int savedNextLabel = _nextLabelId;
         uint savedInstrCount = method.InstrCount;
+        int savedMapCount = method.LineMappings.Count;
 
         _fixups.Clear();
         _labels.Clear();
@@ -820,6 +821,11 @@ public class ObjectILParser
         while (_tokenizer.PeekToken().Kind != TokenKind.CloseBrace && _tokenizer.PeekToken().Kind != TokenKind.Eof)
             ParseStatement(mod, method, body);
         Expect(TokenKind.CloseBrace);
+        // Embedded blocks have their own pc space (starting at 0); folding
+        // their source-map entries into the method's flat map would corrupt
+        // the main-method offsets. Drop them instead.
+        if (method.LineMappings.Count > savedMapCount)
+            method.LineMappings.RemoveRange(savedMapCount, method.LineMappings.Count - savedMapCount);
         ResolveFixups(body);
 
         // Embedded blocks bypass ModuleCompiler's name→position resolution,

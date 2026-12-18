@@ -171,6 +171,8 @@ public sealed class ModuleSerializer
         var parameters = string.Join(", ", ctor.Parameters.Select(p => $"{p.Name}: {p.ParameterType.Name}"));
         DumpAttributesAsIRCode(sb, ctor.Attributes, 1);
         sb.AppendLine($"    constructor({parameters}) {{");
+        foreach (var local in ctor.Body.Statements.OfType<LocalDeclarationStatement>())
+            sb.AppendLine($"        local {local.Name}: {local.LocalType.Name}");
         DumpBlockAsIRCode(sb, ctor.Body, 2);
         sb.AppendLine("    }");
     }
@@ -184,7 +186,9 @@ public sealed class ModuleSerializer
         DumpAttributesAsIRCode(sb, method.Attributes, 1);
         sb.AppendLine($"    {staticPrefix}method {method.Name}({parameters}) -> {method.ReturnType.Name}{implements} {{");
         
-        foreach (var local in method.Locals)
+        var locals = method.Locals.Concat(method.Body.Statements.OfType<LocalDeclarationStatement>())
+            .GroupBy(l => l.Name).Select(g => g.First());
+        foreach (var local in locals)
         {
             sb.AppendLine($"        local {local.Name}: {local.LocalType.Name}");
         }
@@ -221,7 +225,13 @@ public sealed class ModuleSerializer
             
             if (stmt.Location != null)
             {
-                sb.AppendLine($"{ind}// #line {stmt.Location.Line}:{stmt.Location.Column}{(stmt.Location.SourceLine != null ? $" \"{stmt.Location.SourceLine.Trim()}\"" : "")}");
+                string filePart = stmt.Location.SourceFile != null
+                    ? $" file \"{stmt.Location.SourceFile}\""
+                    : "";
+                string sourcePart = stmt.Location.SourceLine != null
+                    ? $" \"{stmt.Location.SourceLine.Trim()}\""
+                    : "";
+                sb.AppendLine($"{ind}// #line {stmt.Location.Line}:{stmt.Location.Column}{filePart}{sourcePart}");
             }
 
             if (stmt is InstructionStatement instStmt)
