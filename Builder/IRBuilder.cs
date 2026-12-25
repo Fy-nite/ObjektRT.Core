@@ -354,7 +354,9 @@ public sealed class MethodBuilder
 
     public MethodBuilder Local(string name, TypeRef type)
     {
-        _method?.Locals.Add(new LocalDeclarationStatement(name, type));
+        var local = new LocalDeclarationStatement(name, type);
+        if (_method != null) _method.Locals.Add(local);
+        else if (_ctor != null) _ctor.Locals.Add(local);
         return this;
     }
 

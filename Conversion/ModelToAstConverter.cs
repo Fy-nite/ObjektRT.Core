@@ -565,10 +565,11 @@ public sealed class ModelToAstConverter
 
             // Delegate.Invoke only exists on concrete delegate types, not on
             // System.Delegate itself, so reflect can't find it — but its wire
-            // shape is always a single object argument.
+            // shape carries one parameter per delegate argument (the receiver
+            // is the delegate itself, pushed last and popped first).
             if (type == typeof(Delegate) && method.TrimStart('.') == "Invoke")
             {
-                argTypes = new List<TypeRef> { new TypeRef("object") };
+                argTypes = Enumerable.Repeat(new TypeRef("object"), count).ToList();
                 returnType = TypeRef.Void;
                 return true;
             }

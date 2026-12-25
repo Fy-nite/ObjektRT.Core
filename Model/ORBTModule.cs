@@ -51,6 +51,9 @@ public record MethodRecord
     public List<AttributeRecord> Attributes { get; set; } = new();
     /// <summary>Byte-offset → original-source mapping from `// #line` comments.</summary>
     public List<SourceMapEntry> LineMappings { get; set; } = new();
+    /// <summary>Embedded try/catch/finally blocks' own offset → source maps,
+    /// keyed by deterministic block path (parent path + try opcode pc + slot).</summary>
+    public Dictionary<string, List<SourceMapEntry>> EmbeddedLineMappings { get; set; } = new();
 }
 
 /// <summary>

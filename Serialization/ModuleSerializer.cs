@@ -171,7 +171,9 @@ public sealed class ModuleSerializer
         var parameters = string.Join(", ", ctor.Parameters.Select(p => $"{p.Name}: {p.ParameterType.Name}"));
         DumpAttributesAsIRCode(sb, ctor.Attributes, 1);
         sb.AppendLine($"    constructor({parameters}) {{");
-        foreach (var local in ctor.Body.Statements.OfType<LocalDeclarationStatement>())
+        var locals = ctor.Locals.Concat(ctor.Body.Statements.OfType<LocalDeclarationStatement>())
+            .GroupBy(l => l.Name).Select(g => g.First());
+        foreach (var local in locals)
             sb.AppendLine($"        local {local.Name}: {local.LocalType.Name}");
         DumpBlockAsIRCode(sb, ctor.Body, 2);
         sb.AppendLine("    }");
@@ -457,6 +459,11 @@ public sealed class ModuleSerializer
                 Name = p.Name,
                 Type = p.ParameterType.Name
             }).ToArray(),
+            LocalVariables = ctor.Locals.Select(l => new LocalVariableData
+            {
+                Name = l.Name,
+                Type = l.LocalType.Name
+            }).ToArray(),
             InstructionCount = ctor.Body.Statements.Count,
             Instructions = instructionsNode
         };
@@ -588,6 +595,7 @@ public sealed class ModuleSerializer
             {
                 var ctor = new ConstructorNode();
                 ctor.Parameters.AddRange(cd.Parameters.Select(p => new ParameterNode(p.Name, new TypeRef(p.Type))));
+                ctor.Locals.AddRange(cd.LocalVariables.Select(l => new LocalDeclarationStatement(l.Name, new TypeRef(l.Type))));
                 if (cd.Instructions is JsonArray array)
                 {
                     using var doc = JsonDocument.Parse(array.ToJsonString());

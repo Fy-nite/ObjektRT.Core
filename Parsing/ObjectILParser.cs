@@ -409,13 +409,24 @@ public class ObjectILParser
     {
         int line = _tokenizer.SourceLine;
         int col = _tokenizer.SourceColumn;
-        if (method.LineMappings.Count > 0)
+        List<SourceMapEntry> target;
+        if (string.IsNullOrEmpty(_currentBlockPath))
         {
-            var last = method.LineMappings[^1];
+            target = method.LineMappings;
+        }
+        else
+        {
+            if (!method.EmbeddedLineMappings.TryGetValue(_currentBlockPath, out var map))
+                method.EmbeddedLineMappings[_currentBlockPath] = map = new List<SourceMapEntry>();
+            target = map;
+        }
+        if (target.Count > 0)
+        {
+            var last = target[^1];
             if (last.Line == line && last.Column == col)
                 return;
         }
-        method.LineMappings.Add(new SourceMapEntry((uint)code.Count, line, col, _tokenizer.SourceText, _tokenizer.SourceFile));
+        target.Add(new SourceMapEntry((uint)code.Count, line, col, _tokenizer.SourceText, _tokenizer.SourceFile));
     }
 
     private void ParseMethod(ORBTModule mod, TypeRecord type)
@@ -467,6 +478,9 @@ public class ObjectILParser
     private int _nextLabelId;
     private readonly Stack<int> _breakTargets = new();
     private readonly Stack<int> _continueTargets = new();
+    // Deterministic path of the embedded block currently being parsed
+    // ("" = method body; "/<tryPc>/<slot>" for try/catch/finally bodies).
+    private string _currentBlockPath = "";
 
     private void ParseMethodBody(ORBTModule mod, MethodRecord method)
     {
@@ -737,8 +751,14 @@ public class ObjectILParser
     /// </summary>
     private void ParseTry(ORBTModule mod, MethodRecord method, List<byte> code)
     {
+        // The Try opcode is emitted at the current offset of this block; use
+        // that (plus slot index) as the runtime block path key, matching the
+        // interpreter's currentBlockPath construction.
+        int tryOpPc = code.Count;
+        string tryPathBase = $"{_currentBlockPath}/{tryOpPc}";
+
         // try body
-        var tryBody = ParseEmbeddedBlock(mod, method);
+        var tryBody = ParseEmbeddedBlock(mod, method, tryPathBase + "/0");
         var catchBodies = new List<byte[]>();
         var catchTypes = new List<ushort>();
 
@@ -769,14 +789,15 @@ public class ObjectILParser
                 }
             }
             catchTypes.Add(typeName != null ? (ushort)mod.StringPool.Add(typeName) : (ushort)0);
-            catchBodies.Add(ParseEmbeddedBlock(mod, method));
+            // Slots: 0 = try body, 1..N = catches, N+1 = finally.
+            catchBodies.Add(ParseEmbeddedBlock(mod, method, tryPathBase + "/" + (catchBodies.Count + 1)));
         }
 
         byte[]? finallyBody = null;
         if (_tokenizer.PeekToken().Text == "finally")
         {
             _tokenizer.AdvanceToken(); // consume 'finally'
-            finallyBody = ParseEmbeddedBlock(mod, method);
+            finallyBody = ParseEmbeddedBlock(mod, method, tryPathBase + "/" + (catchBodies.Count + 1));
         }
 
         // Emit the Try opcode
@@ -803,29 +824,25 @@ public class ObjectILParser
     /// Parses a braced block of statements into a standalone byte array,
     /// saving/restoring the emitter state so nested labels don't leak.
     /// </summary>
-    private byte[] ParseEmbeddedBlock(ORBTModule mod, MethodRecord method)
+    private byte[] ParseEmbeddedBlock(ORBTModule mod, MethodRecord method, string blockPath)
     {
         var savedFixups = new List<PendingBranch>(_fixups);
         var savedLabels = new Dictionary<int, LabelSlot>(_labels);
         int savedNextLabel = _nextLabelId;
         uint savedInstrCount = method.InstrCount;
-        int savedMapCount = method.LineMappings.Count;
+        string savedBlockPath = _currentBlockPath;
 
         _fixups.Clear();
         _labels.Clear();
         _nextLabelId = 0;
         method.InstrCount = 0;
+        _currentBlockPath = blockPath;
 
         var body = new List<byte>();
         Expect(TokenKind.OpenBrace);
         while (_tokenizer.PeekToken().Kind != TokenKind.CloseBrace && _tokenizer.PeekToken().Kind != TokenKind.Eof)
             ParseStatement(mod, method, body);
         Expect(TokenKind.CloseBrace);
-        // Embedded blocks have their own pc space (starting at 0); folding
-        // their source-map entries into the method's flat map would corrupt
-        // the main-method offsets. Drop them instead.
-        if (method.LineMappings.Count > savedMapCount)
-            method.LineMappings.RemoveRange(savedMapCount, method.LineMappings.Count - savedMapCount);
         ResolveFixups(body);
 
         // Embedded blocks bypass ModuleCompiler's name→position resolution,
@@ -840,6 +857,7 @@ public class ObjectILParser
         foreach (var kv in savedLabels) _labels[kv.Key] = kv.Value;
         _nextLabelId = savedNextLabel;
         method.InstrCount = savedInstrCount;
+        _currentBlockPath = savedBlockPath;
 
         return result;
     }
@@ -1003,8 +1021,17 @@ public class ObjectILParser
                     {
                         var t = _tokenizer.PeekToken();
                         if (t.Kind is TokenKind.Identifier or TokenKind.Keyword)
+                        {
+                            // Read the whole parameter type (including any
+                            // commas inside generic arguments) so it counts as
+                            // ONE argument, not one per comma.
+                            ReadQualifiedOperand();
                             paramCount++;
-                        _tokenizer.AdvanceToken();
+                        }
+                        else
+                        {
+                            _tokenizer.AdvanceToken();
+                        }
                     }
                     if (_tokenizer.PeekToken().Kind == TokenKind.CloseParen)
                         _tokenizer.AdvanceToken();
@@ -1081,8 +1108,17 @@ public class ObjectILParser
                && _tokenizer.PeekToken().Line == t.Line)
         {
             var next = _tokenizer.AdvanceToken();
-            string sep = next.Text == "," ? ", " : "";
-            t = new Token(t.Kind, t.Text + sep + next.Text, t.Line, t.Col);
+            if (next.Kind == TokenKind.Comma)
+            {
+                // The tokenizer splits generic type arguments at commas, so
+                // the comma itself is a token; append ", " (not the comma
+                // token's text, which would double it).
+                t = new Token(t.Kind, t.Text + ", ", t.Line, t.Col);
+            }
+            else
+            {
+                t = new Token(t.Kind, t.Text + next.Text, t.Line, t.Col);
+            }
             angleDepth += CountAngles(next.Text);
         }
         return t;

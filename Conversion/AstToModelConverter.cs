@@ -174,7 +174,7 @@ public sealed class AstToModelConverter
         };
         AddAttributes(method, ctor.Attributes);
         AddParameters(method, ctor.Parameters);
-        ConvertBody(method, ctor.Body);
+        ConvertBody(method, ctor.Body, ctor.Locals);
         return method;
     }
 
@@ -221,12 +221,20 @@ public sealed class AstToModelConverter
 
     // ── Method bodies ─────────────────────────────────────────────────
 
-    private void ConvertBody(MethodRecord method, BlockStatement body)
+    private void ConvertBody(MethodRecord method, BlockStatement body, IEnumerable<LocalDeclarationStatement>? extraLocals = null)
     {
         ResetEmitter();
 
         // ObjectIL declares locals at method top; hoist them from the AST.
         var seen = new HashSet<string>();
+        if (extraLocals != null)
+        {
+            foreach (var extra in extraLocals)
+            {
+                if (seen.Add(extra.Name))
+                    method.Locals.Add(new LocalRecord(Intern(extra.Name), Intern(extra.LocalType.Name)));
+            }
+        }
         CollectLocals(body, method, seen);
         method.LocalCount = (ushort)method.Locals.Count;
 

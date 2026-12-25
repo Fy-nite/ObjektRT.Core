@@ -157,6 +157,7 @@ public sealed record ConstructorNode() : AstNode
 {
     public List<ParameterNode> Parameters { get; } = new();
     public List<AttributeNode> Attributes { get; } = new();
+    public List<LocalDeclarationStatement> Locals { get; } = new();
     public BlockStatement Body { get; set; } = new(new());
 
     public ConstructorNode(IEnumerable<ParameterNode> parameters, BlockStatement body) : this()
